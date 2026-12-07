@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>UAS Study Feed</title>
+<style>
+  :root {
+    --bg: #0d0f14;
+    --card: #161922;
+    --border: #252a38;
+    --text: #eef1f6;
+    --muted: #8b93a7;
+    --accent: #6c8cff;
+    --memo: #38bdf8;
+    --case: #f59e0b;
+    --ok: #22c55e;
+    --bad: #ef4444;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
+  html, body { height: 100%; background: var(--bg); color: var(--text); font-family: system-ui, -apple-system, sans-serif; overflow: hidden; }
+  .topbar {
+    position: fixed; top: 0; left: 0; right: 0; z-index: 10;
+    display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+    background: rgba(13,15,20,0.92); backdrop-filter: blur(8px);
+    border-bottom: 1px solid var(--border);
+  }
+  select, button {
+    background: var(--card); color: var(--text); border: 1px solid var(--border);
+    border-radius: 10px; padding: 6px 10px; font-size: 13px; cursor: pointer;
+  }
+  .tabs { display: flex; gap: 4px; }
+  .tab.active { background: var(--accent); color: #fff; border-color: var(--accent); font-weight: 600; }
+  .spacer { flex: 1; }
+  .stats { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .feed {
+    height: 100%; overflow-y: scroll; scroll-snap-type: y mandatory;
+    padding-top: 56px;
+  }
+  .slide {
+    height: calc(100dvh - 56px); scroll-snap-align: start; scroll-snap-stop: always;
+    display: flex; align-items: center; justify-content: center; padding: 16px;
+  }
+  .card {
+    width: 100%; max-width: 520px; max-height: 100%; overflow-y: auto;
+    background: var(--card); border: 1px solid var(--border); border-radius: 20px;
+    padding: 22px; display: flex; flex-direction: column; gap: 16px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.4);
+  }
+  .meta { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); }
+  .badge {
+    padding: 2px 8px; border-radius: 999px; font-weight: 600; font-size: 11px; text-transform: uppercase;
+  }
+  .badge.memo { background: rgba(56,189,248,0.15); color: var(--memo); }
+  .badge.case { background: rgba(245,158,11,0.15); color: var(--case); }
+  .q { font-size: 20px; line-height: 1.4; font-weight: 600; white-space: pre-wrap; }
+  .a {
+    font-size: 16px; line-height: 1.55; color: #d8deeb; white-space: pre-wrap;
+    border-top: 1px solid var(--border); padding-top: 14px;
+  }
+  .hidden { display: none; }
+  .reveal-btn {
+    width: 100%; padding: 14px; font-size: 15px; font-weight: 600;
+    background: #1f2433; border-color: #323a52;
+  }
+  .actions { display: flex; gap: 10px; margin-top: 4px; }
+  .actions button { flex: 1; padding: 14px; font-size: 15px; font-weight: 600; border-radius: 14px; }
+  .btn-ok { background: rgba(34,197,94,0.16); color: var(--ok); border-color: rgba(34,197,94,0.4); }
+  .btn-bad { background: rgba(239,68,68,0.16); color: var(--bad); border-color: rgba(239,68,68,0.4); }
+  .btn-grad { background: rgba(108,140,255,0.18); color: var(--accent); border-color: rgba(108,140,255,0.45); }
+  .empty { text-align: center; color: var(--muted); padding: 32px; line-height: 1.6; }
+</style>
+</head>
+<body>
+<div class="topbar">
+  <select id="courseFilter"></select>
+  <div class="tabs">
+    <button id="tabMemo" class="tab active">Memorize</button>
+    <button id="tabRem" class="tab">Remember</button>
+  </div>
+  <span class="spacer"></span>
+  <span id="stats" class="stats">0/0</span>
+  <button id="backupBtn" title="Export/Import progress">⇅</button>
+</div>
+<main id="feed" class="feed"></main>
+
+<script>
+const CARDS = [];
+const STORE_KEY = "uas_feed_progress_v1";
+// Spaced repetition intervals in minutes: 10m, 1h, 6h, 1d, 3d, 7d
+const INTERVALS_MIN = [10, 60, 360, 1440, 4320, 10080];
+
+let progress = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
+let mode = "memo"; // "memo" | "rem"
+let course = "all";
+
+function saveProgress() {
+  localStorage.setItem(STORE_KEY, JSON.stringify(progress));
+}
+
+function getState(id) {
+  return progress[id] || { seen: false, box: 0, due: 0 };
+}
+
+function initFilters() {
+  const sel = document.getElementById("courseFilter");
+  const courses = ["all", ...new Set(CARDS.map(c => c.course))];
+  sel.innerHTML = courses.map(c => `<option value="${c}">${c === "all" ? "All" : c}</option>`).join("");
+  sel.onchange = () => { course = sel.value; render(); };
+}
+
+function filteredCards() {
+  const now = Date.now();
+  return CARDS.filter(c => {
+    if (course !== "all" && c.course !== course) return false;
+    const st = getState(c.id);
+    if (mode === "memo") return !st.seen;
+    return st.seen && st.due <= now;
+  });
+}
+
+function esc(s) {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+}
+
+function render() {
+  const list = filteredCards();
+  const totalInCourse = CARDS.filter(c => course === "all" || c.course === course).length;
+  document.getElementById("stats").textContent = `${list.length}/${totalInCourse}`;
+  document.getElementById("tabMemo").classList.toggle("active", mode === "memo");
+  document.getElementById("tabRem").classList.toggle("active", mode === "rem");
+
+  const feed = document.getElementById("feed");
+  if (!list.length) {
+    feed.innerHTML = `<div class="slide"><div class="empty">${
+      totalInCourse === 0
+        ? "No cards yet.<br>Add cards in <code>projects/uas-feed/&lt;course&gt;/&lt;lecture&gt;.md</code> and run <code>build.py</code>."
+        : mode === "memo"
+          ? "All cards memorized! Switch to <b>Remember</b>."
+          : "No cards due right now. Great job!"
+    }</div></div>`;
+    return;
+  }
+
+  feed.innerHTML = list.map(c => `
+    <section class="slide" data-id="${c.id}">
+      <article class="card">
+        <div class="meta">
+          <span class="badge ${c.type}">${c.type}</span>
+          <span>${esc(c.course)} / ${esc(c.lecture)}</span>
+        </div>
+        <div class="q">${esc(c.q)}</div>
+        ${mode === "memo" ? `
+          <div class="a">${esc(c.a)}</div>
+          <div class="actions">
+            <button class="btn-grad" onclick="markMemorized('${c.id}')">Got it → Review</button>
+          </div>
+        ` : `
+          <button class="reveal-btn" onclick="reveal(this)">Tap to reveal</button>
+          <div class="a hidden">${esc(c.a)}</div>
+          <div class="actions hidden">
+            <button class="btn-bad" onclick="rate('${c.id}', false)">Forgot</button>
+            <button class="btn-ok" onclick="rate('${c.id}', true)">Knew it</button>
+          </div>
+        `}
+      </article>
+    </section>
+  `).join("");
+}
+
+window.reveal = function(btn) {
+  const card = btn.closest(".card");
+  btn.classList.add("hidden");
+  card.querySelector(".a").classList.remove("hidden");
+  card.querySelector(".actions").classList.remove("hidden");
+};
+
+window.markMemorized = function(id) {
+  progress[id] = { seen: true, box: 0, due: Date.now() };
+  saveProgress();
+  render();
+};
+
+window.rate = function(id, knew) {
+  const st = getState(id);
+  const nextBox = knew ? Math.min(st.box + 1, INTERVALS_MIN.length - 1) : 0;
+  const delayMin = knew ? INTERVALS_MIN[nextBox] : 1;
+  progress[id] = { seen: true, box: nextBox, due: Date.now() + delayMin * 60000 };
+  saveProgress();
+  render();
+};
+
+document.getElementById("tabMemo").onclick = () => { mode = "memo"; render(); };
+document.getElementById("tabRem").onclick = () => { mode = "rem"; render(); };
+document.getElementById("backupBtn").onclick = () => {
+  const raw = prompt("Copy to export, or paste JSON to import:", JSON.stringify(progress));
+  if (raw) {
+    try { progress = JSON.parse(raw); saveProgress(); render(); } catch { alert("Invalid JSON"); }
+  }
+};
+
+initFilters();
+render();
+</script>
+</body>
+</html>
