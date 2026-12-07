@@ -75,8 +75,9 @@
 <div class="topbar">
   <select id="courseFilter"></select>
   <div class="tabs">
-    <button id="tabMemo" class="tab active">Memorize</button>
-    <button id="tabRem" class="tab">Remember</button>
+    <button id="tabMemo" class="tab active">Memo</button>
+    <button id="tabRem" class="tab">Review</button>
+    <button id="tabCases" class="tab">Cases</button>
   </div>
   <span class="spacer"></span>
   <span id="stats" class="stats">0/0</span>
@@ -86,12 +87,13 @@
 
 <script>
 const CARDS = [];
+const CASES = [];
 const STORE_KEY = "uas_feed_progress_v1";
 // Spaced repetition intervals in minutes: 10m, 1h, 6h, 1d, 3d, 7d
 const INTERVALS_MIN = [10, 60, 360, 1440, 4320, 10080];
 
 let progress = JSON.parse(localStorage.getItem(STORE_KEY) || "{}");
-let mode = "memo"; // "memo" | "rem"
+let mode = "memo"; // "memo" | "rem" | "cases"
 let course = "all";
 
 function saveProgress() {
@@ -104,7 +106,7 @@ function getState(id) {
 
 function initFilters() {
   const sel = document.getElementById("courseFilter");
-  const courses = ["all", ...new Set(CARDS.map(c => c.course))];
+  const courses = ["all", ...new Set([...CARDS.map(c => c.course), ...CASES.map(c => c.course)])];
   sel.innerHTML = courses.map(c => `<option value="${c}">${c === "all" ? "All" : c}</option>`).join("");
   sel.onchange = () => { course = sel.value; render(); };
 }
@@ -124,13 +126,38 @@ function esc(s) {
 }
 
 function render() {
+  document.getElementById("tabMemo").classList.toggle("active", mode === "memo");
+  document.getElementById("tabRem").classList.toggle("active", mode === "rem");
+  document.getElementById("tabCases").classList.toggle("active", mode === "cases");
+
+  const feed = document.getElementById("feed");
+  if (mode === "cases") {
+    const list = CASES.filter(c => course === "all" || c.course === course);
+    document.getElementById("stats").textContent = `${list.length} cases`;
+    if (!list.length) {
+      feed.innerHTML = `<div class="slide"><div class="empty">No full cases yet.<br>Add <code>## Cases</code> in <code>projects/uas-feed/&lt;course&gt;/&lt;lecture&gt;.md</code>.</div></div>`;
+      return;
+    }
+    feed.innerHTML = list.map(c => `
+      <section class="slide" data-id="${c.id}">
+        <article class="card">
+          <div class="meta">
+            <span class="badge case">case</span>
+            <span>${esc(c.course)} / ${esc(c.title)}</span>
+          </div>
+          <div class="q">${esc(c.scenario)}</div>
+          <button class="reveal-btn" onclick="reveal(this)">Tap to reveal rubric</button>
+          <div class="a hidden">${c.concept ? `<b>Concept:</b> ${esc(c.concept)}\n\n` : ""}${c.decision ? `<b>Decision:</b> ${esc(c.decision)}\n\n` : ""}${c.why ? `<b>Why:</b> ${esc(c.why)}` : ""}</div>
+        </article>
+      </section>
+    `).join("");
+    return;
+  }
+
   const list = filteredCards();
   const totalInCourse = CARDS.filter(c => course === "all" || c.course === course).length;
   document.getElementById("stats").textContent = `${list.length}/${totalInCourse}`;
-  document.getElementById("tabMemo").classList.toggle("active", mode === "memo");
-  document.getElementById("tabRem").classList.toggle("active", mode === "rem");
 
-  const feed = document.getElementById("feed");
   if (!list.length) {
     feed.innerHTML = `<div class="slide"><div class="empty">${
       totalInCourse === 0
@@ -171,8 +198,8 @@ function render() {
 window.reveal = function(btn) {
   const card = btn.closest(".card");
   btn.classList.add("hidden");
-  card.querySelector(".a").classList.remove("hidden");
-  card.querySelector(".actions").classList.remove("hidden");
+  card.querySelector(".a")?.classList.remove("hidden");
+  card.querySelector(".actions")?.classList.remove("hidden");
 };
 
 window.markMemorized = function(id) {
@@ -192,6 +219,7 @@ window.rate = function(id, knew) {
 
 document.getElementById("tabMemo").onclick = () => { mode = "memo"; render(); };
 document.getElementById("tabRem").onclick = () => { mode = "rem"; render(); };
+document.getElementById("tabCases").onclick = () => { mode = "cases"; render(); };
 document.getElementById("backupBtn").onclick = () => {
   const raw = prompt("Copy to export, or paste JSON to import:", JSON.stringify(progress));
   if (raw) {
